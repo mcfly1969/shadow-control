@@ -78,6 +78,9 @@ PLATFORMS: list[Platform] = [
 ]
 
 SERVICE_DUMP_CONFIG = "dump_sc_configuration"
+CRIMSON_PATCH_VERSION = "2026-09-23-unlock-debounce-local-lock-endposition-v7"
+
+UNLOCK_DEBOUNCE_SECONDS = 2.0
 
 # Get the schema version from constants
 CURRENT_SCHEMA_VERSION = VERSION
@@ -173,6 +176,9 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:  #
 
     instance_specific_logger.handlers.clear()
     instance_specific_logger.propagate = True  # Erbt von Parent-Logger
+    instance_specific_logger.warning(
+        "CRIMSON Shadow Control patch active: %s", CRIMSON_PATCH_VERSION
+    )
 
     # Debug-Level setzen
     debug_enabled_value = entry.options.get(DEBUG_ENABLED, False)
@@ -1225,19 +1231,28 @@ class ShadowControlManager:
             self.logger.debug("Cover state change detected, auto-lock already active during forced-position lock. Skipping.")
             return
 
-        # Unlock grace period active? Skip manual movement check
+        # Short debounce after an explicit unlock. Do not reuse
+        # max_movement_duration here: integration-triggered movements are
+        # protected separately by _last_positioning_time /
+        # _is_positioning_in_progress().
         if self._last_unlock_time is not None:
             elapsed_since_unlock = (dt_util.utcnow() - self._last_unlock_time).total_seconds()
-            unlock_grace_period = self._facade_config.max_movement_duration
 
-            if elapsed_since_unlock < unlock_grace_period:
-                self.logger.debug("Ignoring auto-lock check: %.1fs since unlock (grace period: %.1fs)", elapsed_since_unlock, unlock_grace_period)
+            if elapsed_since_unlock < UNLOCK_DEBOUNCE_SECONDS:
+                self.logger.debug(
+                    "Ignoring auto-lock check: %.1fs since unlock (debounce: %.1fs)",
+                    elapsed_since_unlock,
+                    UNLOCK_DEBOUNCE_SECONDS,
+                )
                 return
-            # Grace period expired, reset
-            self.logger.debug("Unlock grace period expired, re-enabling auto-lock checks")
+
+            self.logger.debug("Unlock debounce expired, re-enabling auto-lock checks")
             self._last_unlock_time = None
 
-        # ✅ FALL A: Timer läuft -> Position speichern, keine weitere Aktion
+        # ✅ FALL A: Eigene Positionierung läuft. Sobald das Ziel tatsächlich
+        # erreicht ist, den Schutz-Timer sofort beenden. Dadurch muss nach einer
+        # fertigen Fahrt nicht bis max_movement_duration gewartet werden, bevor
+        # eine manuelle Änderung wieder als Auto-Lock erkannt werden kann.
         if self._is_positioning_in_progress():
             # Convert HA position to SC position (invert)
             reported_height = 100.0 - float(new_current_height) if new_current_height is not None else 0.0
@@ -1248,7 +1263,42 @@ class ShadowControlManager:
             self._last_reported_height = reported_height
             self._last_reported_angle = reported_angle
 
-            self.logger.debug("Positioning in progress, storing reported position: %.1f%% / %.1f°", reported_height, reported_angle)
+            height_diff = abs(reported_height - self._last_calculated_height)
+            tolerance_height = self._facade_config.modification_tolerance_height
+
+            if has_tilt:
+                angle_diff = abs(reported_angle - self._last_calculated_angle)
+                tolerance_angle = self._facade_config.modification_tolerance_angle
+
+                target_is_end_position = (
+                    self._last_calculated_height <= tolerance_height
+                    or self._last_calculated_height >= (100.0 - tolerance_height)
+                )
+
+                if target_is_end_position:
+                    target_reached = height_diff <= tolerance_height
+                else:
+                    target_reached = height_diff <= tolerance_height and angle_diff <= tolerance_angle
+            else:
+                angle_diff = 0.0
+                target_reached = height_diff <= tolerance_height
+
+            if target_reached:
+                self.logger.debug(
+                    "Positioning target reached early (diff: %.1f%% / %.1f°). Clearing positioning protection immediately.",
+                    height_diff,
+                    angle_diff,
+                )
+                self._last_positioning_time = None
+                self._last_reported_height = None
+                self._last_reported_angle = None
+                return
+
+            self.logger.debug(
+                "Positioning in progress, storing reported position: %.1f%% / %.1f°",
+                reported_height,
+                reported_angle,
+            )
             return
 
         # ✅ FALL B: Timer läuft NICHT -> Sofort prüfen
@@ -1428,12 +1478,16 @@ class ShadowControlManager:
             except (HomeAssistantError, ValueError):
                 self.logger.exception("Failed to turn off lock-with-position switch")
 
-        # Set unlock time for grace period
+        # Set unlock time for the short post-unlock debounce period.
         self._last_unlock_time = dt_util.utcnow()
-        self.logger.debug("Set unlock grace period")
+        self.logger.debug("Set unlock debounce period to %.1fs", UNLOCK_DEBOUNCE_SECONDS)
 
-        # Trigger immediate positioning
-        # await self.async_calculate_and_apply_cover_position(None)
+        # Publish the cleared lock state immediately. Physical repositioning is
+        # intentionally not forced here; that remains controlled by the HA
+        # scripts / normal Shadow Control calculation path.
+        self.current_lock_state = self._calculate_lock_state()
+        self._update_extra_state_attributes()
+        async_dispatcher_send(self.hass, f"{DOMAIN}_update_{self.name.lower().replace(' ', '_')}")
 
         self.logger.info("Integration unlocked successfully")
 
