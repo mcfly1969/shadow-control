@@ -1432,8 +1432,15 @@ class ShadowControlManager:
         self._last_unlock_time = dt_util.utcnow()
         self.logger.debug("Set unlock grace period")
 
-        # Trigger immediate positioning
-        # await self.async_calculate_and_apply_cover_position(None)
+        # Publish the cleared lock state immediately. Without this, an integration that was
+        # only auto-locked (state 3, LOCKED_BY_EXTERNAL_MODIFICATION) keeps reporting state 3
+        # until the next recalculation, although _locked_by_auto_lock is already cleared.
+        # Automations that press "Unlock!" and wait for the lock state sensor to become 0
+        # before pressing "Enforce positioning!" would otherwise time out.
+        # Physical repositioning is intentionally not forced here.
+        self.current_lock_state = self._calculate_lock_state()
+        self._update_extra_state_attributes()
+        async_dispatcher_send(self.hass, f"{DOMAIN}_update_{self.name.lower().replace(' ', '_')}")
 
         self.logger.info("Integration unlocked successfully")
 
