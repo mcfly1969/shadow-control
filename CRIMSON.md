@@ -27,3 +27,8 @@ git merge <neue-version>          # Konflikte nur in __init__.py möglich
 # manifest.json: "version": "<neue-version>-crimson"
 ```
 Testen (py_compile), pushen, in HACS aktualisieren, HA neu starten, Log prüfen.
+
+## Versionen (ab 30.12.2026)
+Version = `<Original-Version>-crimson.<Umbau-Nummer>`, z. B. `0.14.1-crimson.8` (Original 0.14.1, Umbau v8).
+Steht in `manifest.json` **und** als GitHub-Release (Tag gleichen Namens) auf `main` – nur mit Release zeigt der
+Marketplace (HACS) die Versionsnummer statt der Commit-Kennung. Jede neue Fassung: manifest anheben, mergen, Release anlegen.
