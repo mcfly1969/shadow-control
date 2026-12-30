@@ -1382,7 +1382,11 @@ class ShadowControlManager:
         # Get internal lock switch
         internal_lock_entity = self.get_internal_entity_id(SCInternal.LOCK_INTEGRATION_MANUAL)
         if not internal_lock_entity:
-            self.logger.warning("Cannot sync external lock: internal lock switch not found")
+            # CRIMSON v8: since 0.14 the internal lock switch is not created when an external lock
+            # entity is configured (0.13 kept it via ALWAYS_REQUIRED_SWITCHES; its state change
+            # triggered the recalculation). Recalculate directly, like 0.13 did via the switch.
+            self.logger.info("External lock entity %s changed to %s -> recalculating (no internal lock switch)", entity_id, new_state.state)
+            await self.async_calculate_and_apply_cover_position(event)
             return
 
         # Get current state of internal switch

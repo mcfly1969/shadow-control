@@ -71,3 +71,22 @@ async def test_entsperren_solange_sperre_an(hass: HomeAssistant, setup_from_user
     # externe Sperre steht noch an -> bleibt gesperrt
     assert_equal(_lock_state(hass), LockState.LOCKED_MANUALLY, "Sperre an -> bleibt 1")
 
+
+
+@pytest.mark.parametrize("zwang_extern", [False, True])
+async def test_externe_sperre_aus_ohne_entsperren(hass: HomeAssistant, setup_from_user_config, time_travel, caplog, zwang_extern):
+    """Wie 0.13: Wechsel der externen Sperre rechnet sofort neu (0.14 legt keinen internen Sperr-Schalter mehr an)."""
+    config = {DOMAIN: [_BASE_CONFIG.copy()]}
+    config[DOMAIN][0]["sc_internal_values"] = _BASE_CONFIG["sc_internal_values"].copy()
+    config[DOMAIN][0]["lock_integration_entity"] = SPERRE
+    hass.states.async_set(SPERRE, "on")
+    if zwang_extern:
+        config[DOMAIN][0]["lock_integration_with_position_entity"] = "input_boolean.test_zwang"
+        hass.states.async_set("input_boolean.test_zwang", "off")
+    pos_calls, tilt_calls = await setup_instance(caplog, hass, setup_from_user_config, config, time_travel)
+    await set_sun_position(hass, brightness=70000)
+    await time_travel_and_check(time_travel, hass, LOCK, seconds=2, executions=8, pos_calls=pos_calls, tilt_calls=tilt_calls)
+    assert_equal(_lock_state(hass), LockState.LOCKED_MANUALLY, "gesperrt")
+    hass.states.async_set(SPERRE, "off")
+    await hass.async_block_till_done()
+    assert_equal(_lock_state(hass), LockState.UNLOCKED, "Sperre aus -> sofort 0")
