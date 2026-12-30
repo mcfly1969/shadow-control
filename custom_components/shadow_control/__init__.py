@@ -78,7 +78,7 @@ PLATFORMS: list[Platform] = [
 ]
 
 SERVICE_DUMP_CONFIG = "dump_sc_configuration"
-CRIMSON_PATCH_VERSION = "2026-09-23-unlock-debounce-local-lock-endposition-v7"
+CRIMSON_PATCH_VERSION = "2026-12-30-unlock-reread-inputs-v8"
 
 UNLOCK_DEBOUNCE_SECONDS = 2.0
 
@@ -1465,7 +1465,7 @@ class ShadowControlManager:
         lock_entity = self.get_internal_entity_id(SCInternal.LOCK_INTEGRATION_MANUAL)
         if lock_entity:
             try:
-                await self.hass.services.async_call("switch", "turn_off", {"entity_id": lock_entity}, blocking=False)
+                await self.hass.services.async_call("switch", "turn_off", {"entity_id": lock_entity}, blocking=True)
                 self.logger.debug("Turned off lock switch: %s", lock_entity)
             except (HomeAssistantError, ValueError):
                 self.logger.exception("Failed to turn off lock switch")
@@ -1473,7 +1473,7 @@ class ShadowControlManager:
         lock_with_pos_entity = self.get_internal_entity_id(SCInternal.LOCK_INTEGRATION_WITH_POSITION_MANUAL)
         if lock_with_pos_entity:
             try:
-                await self.hass.services.async_call("switch", "turn_off", {"entity_id": lock_with_pos_entity}, blocking=False)
+                await self.hass.services.async_call("switch", "turn_off", {"entity_id": lock_with_pos_entity}, blocking=True)
                 self.logger.debug("Turned off lock-with-position switch: %s", lock_with_pos_entity)
             except (HomeAssistantError, ValueError):
                 self.logger.exception("Failed to turn off lock-with-position switch")
@@ -1485,6 +1485,10 @@ class ShadowControlManager:
         # Publish the cleared lock state immediately. Physical repositioning is
         # intentionally not forced here; that remains controlled by the HA
         # scripts / normal Shadow Control calculation path.
+        # CRIMSON v8 (30.12.2026): re-read the inputs first. Without it the lock state was
+        # calculated from the cached config of the last calculation (external lock entity
+        # still "on" from the evening) -> Sperrstatus stayed 1 and D11 did not position.
+        await self._update_input_values()
         self.current_lock_state = self._calculate_lock_state()
         self._update_extra_state_attributes()
         async_dispatcher_send(self.hass, f"{DOMAIN}_update_{self.name.lower().replace(' ', '_')}")
