@@ -12,6 +12,9 @@ benutzerdefiniertes Repository installiert – Updates gibt es nur, wenn hier ei
    Entitäten (`binary_sensor.beschattung_<raum>_sperre_gesamt`, `input_boolean.beschattung_global_mit_zwangsposition_sperren`)
    → es gibt keine internen Sperr-Schalter, das Ausschalten löste keine Neuberechnung aus, der Sperrstatus wurde aus dem
    Stand vom Vorabend gerechnet und blieb 1 (30.12.: alle Raffstores außer Shop blieben zu). Test: `tests/integration/test_crimson_unlock.py`.
+   Grund (Vergleich mit der alten Fassung 0.13.0 + v7, lief bis 29.12.): 0.13 legte den internen Schalter „Sperre“ immer an
+   (`ALWAYS_REQUIRED_SWITCHES`), die externe Sperre wurde auf ihn übertragen und sein Wechsel löste die Neuberechnung aus.
+   0.14 legt ihn bei externer Sperre nicht mehr an → v8 rechnet beim Wechsel der externen Sperre direkt neu (wie 0.13).
 2. **Kurze Entprellung nach dem Entsperren** (2 s statt der ganzen Fahrzeit) für die Auto-Sperre bei manueller Bedienung.
 3. **Fahrschutz endet, sobald das Ziel erreicht ist** (Endlagen nur nach Höhe) – danach wird Handbedienung sofort wieder erkannt.
 4. Beim Start im Log: `CRIMSON Shadow Control patch active: <version>`.
@@ -24,3 +27,8 @@ git merge <neue-version>          # Konflikte nur in __init__.py möglich
 # manifest.json: "version": "<neue-version>-crimson"
 ```
 Testen (py_compile), pushen, in HACS aktualisieren, HA neu starten, Log prüfen.
+
+## Versionen (ab 30.12.2026)
+Version = `<Original-Version>-crimson.<Umbau-Nummer>`, z. B. `0.14.1-crimson.8` (Original 0.14.1, Umbau v8).
+Steht in `manifest.json` **und** als GitHub-Release (Tag gleichen Namens) auf `main` – nur mit Release zeigt der
+Marketplace (HACS) die Versionsnummer statt der Commit-Kennung. Jede neue Fassung: manifest anheben, mergen, Release anlegen.
